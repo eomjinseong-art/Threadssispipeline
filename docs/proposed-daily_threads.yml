@@ -1,0 +1,68 @@
+name: daily-threads-pipeline
+
+# Threads는 Shorts(하루 1편, 19:00 KST)와 별도 큐다.
+# 목표 시각(KST) 09:30 / 18:30 / 21:30. 하루 최대 3회(morning/mid/late).
+# GitHub 크론이 밀리거나 같은 워크플로의 다음 시각과 겹치면 21:30 회차가 빠질 수 있어
+# 보정 크론을 추가하고, publish_threads.py가 최근 글 시각으로 슬롯을 중복 확인한다.
+on:
+  schedule:
+    - cron: "30 0,9,12 * * *"
+    # 보정: 10:30, 19:30, 22:30, 23:30 KST
+    - cron: "30 1,10,13,14 * * *"
+    # 전날 mid/late 보정: 00:30, 03:30, 05:30 KST
+    - cron: "30 15,18,20 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: threads-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: Python 설치
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 파이썬 의존성 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 커밋된 큐에서 사연 보충 (LLM 없음)
+        continue-on-error: true
+        env:
+          GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
+        run: python consume_content_queue.py --channel threads
+
+      - name: 스레드 글 게시
+        env:
+          GOOGLE_SHEETS_CREDENTIALS: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+        run: python publish_threads.py
+
+      - name: 실패 알림 (Slack)
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_KIND: ${{ github.event_name == 'schedule' && '자동' || '수동' }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\":rotating_light: 쓰레드 ${RUN_KIND} 배포 실패. 로그: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
