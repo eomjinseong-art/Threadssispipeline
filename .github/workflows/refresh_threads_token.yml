@@ -17,8 +17,8 @@ jobs:
       - name: Threads long-lived 토큰 갱신
         env:
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
-          SECRETS_WRITE_TOKEN: ${{ secrets.SECRETS_WRITE_TOKEN }}
-          GH_TOKEN: ${{ secrets.SECRETS_WRITE_TOKEN }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
         run: |
           set -euo pipefail
           token_file="$(mktemp)"
@@ -132,20 +132,17 @@ jobs:
           api_status=$?
           set -e
 
-          if [ -z "${SECRETS_WRITE_TOKEN:-}" ]; then
+          if [ -z "${GH_PAT:-}" ]; then
             if [ "$api_status" -ne 0 ]; then
-              echo "::warning::SECRETS_WRITE_TOKEN 이 없습니다. 갱신 API가 실패했고, 새 토큰을 저장할 PAT도 없습니다. 이 저장소 Secrets 읽기/쓰기 권한이 있는 fine-grained PAT를 SECRETS_WRITE_TOKEN 으로 저장하세요."
+              echo "::error::GH_PAT 시크릿이 없습니다. 갱신 API도 실패했고, 새 토큰을 저장할 PAT도 없습니다. https://github.com/settings/personal-access-tokens/new 에서 이 저장소만 선택하고 Secrets: Read and write 권한인 fine-grained PAT를 만든 뒤, Actions 시크릿 GH_PAT 에 등록하세요."
             else
-              echo "::warning::SECRETS_WRITE_TOKEN 이 없습니다. 토큰 갱신에는 성공했지만 THREADS_ACCESS_TOKEN 에 저장하지 않았습니다. 이 저장소 Secrets 읽기/쓰기 권한이 있는 fine-grained PAT를 SECRETS_WRITE_TOKEN 으로 저장하세요."
+              echo "::error::GH_PAT 시크릿이 없습니다. 토큰 갱신 API는 성공했지만 THREADS_ACCESS_TOKEN 에 저장하지 않았습니다. 새로 발급된 토큰은 버렸습니다. https://github.com/settings/personal-access-tokens/new 에서 이 저장소만 선택하고 Secrets: Read and write 권한인 fine-grained PAT를 만든 뒤, Actions 시크릿 GH_PAT 에 등록하세요."
             fi
+            exit 1
           fi
 
           if [ "$api_status" -ne 0 ]; then
             exit "$api_status"
-          fi
-
-          if [ -z "${SECRETS_WRITE_TOKEN:-}" ]; then
-            exit 0
           fi
 
           if [ ! -s "$token_file" ]; then

@@ -53,3 +53,71 @@ class BuildThreadsTextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from datetime import datetime, timedelta, timezone
+
+from publish_threads import needed_slot, recent_post_slots
+
+KST = timezone(timedelta(hours=9))
+
+
+def _at(day: str, hour: int, minute: int = 0) -> datetime:
+    y, m, d = (int(x) for x in day.split("-"))
+    return datetime(y, m, d, hour, minute, tzinfo=KST)
+
+
+class SlotCatchupTests(unittest.TestCase):
+    def test_morning_and_mid_and_late_windows(self):
+        self.assertEqual(needed_slot(_at("2026-11-30", 9, 30), set()), "2026-11-30-morning")
+        self.assertEqual(needed_slot(_at("2026-11-30", 16, 56), set()), "2026-11-30-morning")
+        self.assertIsNone(needed_slot(_at("2026-11-30", 16, 56), {"2026-11-30-morning"}))
+        self.assertEqual(needed_slot(_at("2026-11-30", 18, 30), set()), "2026-11-30-mid")
+        self.assertEqual(needed_slot(_at("2026-11-30", 21, 30), set()), "2026-11-30-late")
+        self.assertIsNone(needed_slot(_at("2026-11-30", 21, 45), {"2026-11-30-late"}))
+
+    def test_overnight_fills_yesterday_mid_then_late(self):
+        morning = {"2026-11-29-morning"}
+        self.assertEqual(needed_slot(_at("2026-11-30", 3, 1), morning), "2026-11-29-mid")
+        self.assertEqual(
+            needed_slot(_at("2026-11-30", 5, 30), morning | {"2026-11-29-mid"}),
+            "2026-11-29-late",
+        )
+        self.assertIsNone(
+            needed_slot(
+                _at("2026-11-30", 6, 0),
+                morning | {"2026-11-29-mid", "2026-11-29-late"},
+            )
+        )
+
+    def test_overnight_only_fills_late_if_mid_already_posted(self):
+        filled = {"2026-11-29-morning", "2026-11-29-mid"}
+        self.assertEqual(needed_slot(_at("2026-11-30", 4, 10), filled), "2026-11-29-late")
+
+    def test_before_0900_does_not_open_today_morning(self):
+        self.assertNotEqual(needed_slot(_at("2026-11-30", 8, 59), set()), "2026-11-30-morning")
+        self.assertEqual(needed_slot(_at("2026-11-30", 9, 0), set()), "2026-11-30-morning")
+
+    def test_recent_post_slots_assigns_overnight_catchup_as_mid_then_late(self):
+        posts = [
+            {"timestamp": "2026-11-29T07:56:00+00:00"},  # 16:56 KST morning
+            {"timestamp": "2026-11-29T19:01:00+00:00"},  # 04:01 KST next day → mid catch-up
+            {"timestamp": "2026-11-29T20:30:00+00:00"},  # 05:30 KST → late catch-up
+        ]
+        slots = recent_post_slots(posts)
+        self.assertEqual(
+            slots,
+            {"2026-11-29-morning", "2026-11-29-mid", "2026-11-29-late"},
+        )
+
+    def test_recent_post_slots_does_not_double_count_single_overnight_post(self):
+        posts = [
+            {"timestamp": "2026-11-29T07:56:00+00:00"},
+            {"timestamp": "2026-11-29T19:01:00+00:00"},
+        ]
+        slots = recent_post_slots(posts)
+        self.assertEqual(slots, {"2026-11-29-morning", "2026-11-29-mid"})
+        self.assertEqual(
+            needed_slot(_at("2026-11-30", 5, 30), slots),
+            "2026-11-29-late",
+        )
