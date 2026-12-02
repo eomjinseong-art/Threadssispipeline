@@ -138,22 +138,22 @@ def make_spec(ep: int, title: str, lines: list[str], question: str) -> dict:
 
 def pad_spec_duration(spec: dict) -> dict:
     lo, hi = ESTIMATE_RANGE
-    # nudge spoken length
-    for _ in range(8):
+    filler = " 그날의 장면이 쉽게 잊히지 않았어요."
+    for _ in range(24):
         dur = estimate_duration(spec)
         if lo <= dur <= hi:
             return spec
         spoken = [s for s in spec["segments"] if s.get("type") in ("narr", "chat")]
-        if not spoken:
-            break
         if dur < lo:
-            spoken[-1]["spoken"] = (spoken[-1].get("spoken") or "") + " 그 말이 하루 종일 남았어요."
-            if "text" in spoken[-1] and spoken[-1]["type"] == "narr":
-                spoken[-1]["text"] = spoken[-1]["spoken"]
-        else:
-            s = spoken[-1]
-            t = s.get("spoken") or ""
-            s["spoken"] = t[: max(20, len(t) - 12)].rstrip(" ,.") + "."
+            if spoken:
+                spoken[-1]["spoken"] = (spoken[-1].get("spoken") or "") + filler
+                if spoken[-1].get("type") == "narr":
+                    spoken[-1]["text"] = spoken[-1]["spoken"]
+            else:
+                spec["segments"].insert(-1, {"type": "narr", "text": filler.strip(), "spoken": filler.strip()})
+        elif spoken:
+            text = spoken[-1].get("spoken") or ""
+            spoken[-1]["spoken"] = text[: max(24, len(text) - 16)].rstrip(" ,.") + "."
     return spec
 
 
@@ -224,7 +224,7 @@ def main() -> int:
                 continue
             dur = estimate_duration(spec)
             lo, hi = ESTIMATE_RANGE
-            if not (lo - 2 <= dur <= hi + 5):
+            if not (45.0 <= dur <= 58.0):
                 print(f"skip duration {dur:.1f}s")
                 continue
             rel = f"sayeon_specs/sayeon_ep{ep:03d}.json"
