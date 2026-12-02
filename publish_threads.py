@@ -22,6 +22,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 import gspread
 import requests
@@ -32,7 +33,85 @@ SHEET_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 REQUIRED_COLUMNS = ["Status", "EP", "제목", "사연", "현실언니", "공감언니", "폭주언니", "질문"]
 
 THREADS_API_BASE = "https://graph.threads.net/v1.0"
+
 THREADS_MAX_CHARS = 500
+KST = timezone(timedelta(hours=9))
+
+
+def _force_post() -> bool:
+    return (os.environ.get("FORCE") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def needed_slot(now: datetime, filled: set[str]) -> str | None:
+    """다음에 채울 슬롯. 하루 최대 3개(morning/mid/late). 이미 있으면 None.
+
+    예정: 09:30 / 18:30 / 21:30 KST. GitHub 크론이 밀리거나 같은 워크플로의
+    다음 시각이 오면 21:30 회차가 빠지는 경우가 많다. 00:00–08:59 KST에는
+    전날 mid → late 순으로 보정하고, 09:00부터 그날 morning을 연다.
+    """
+    now = now.astimezone(KST)
+    today = f"{now:%Y-%m-%d}"
+    yesterday = f"{(now - timedelta(days=1)):%Y-%m-%d}"
+    minutes = now.hour * 60 + now.minute
+
+    def first_open(candidates: list[str]) -> str | None:
+        for slot in candidates:
+            if slot not in filled:
+                return slot
+        return None
+
+    if 9 * 60 <= minutes < 17 * 60 + 30:
+        return first_open([f"{today}-morning"])
+    if 17 * 60 + 30 <= minutes < 21 * 60:
+        return first_open([f"{today}-mid"])
+    if minutes >= 21 * 60:
+        return first_open([f"{today}-late"])
+    # 00:00–08:59: 전날 저녁 슬롯 보정 (mid 먼저, 그다음 late)
+    return first_open([f"{yesterday}-mid", f"{yesterday}-late"])
+
+
+def parse_threads_timestamp(ts: str) -> datetime | None:
+    if not ts:
+        return None
+    raw = str(ts).replace("Z", "+00:00")
+    if len(raw) >= 5 and raw[-5] in "+-" and raw[-3] != ":":
+        raw = raw[:-2] + ":" + raw[-2:]
+    try:
+        return datetime.fromisoformat(raw).astimezone(KST)
+    except ValueError:
+        return None
+
+
+def recent_post_slots(posts: list[dict]) -> set[str]:
+    """게시 시각 순으로 needed_slot을 적용해, 새벽 보정 글이 mid/late로 나뉘게 한다."""
+    times = []
+    for post in posts or []:
+        dt = parse_threads_timestamp(str(post.get("timestamp") or ""))
+        if dt:
+            times.append(dt)
+    filled: set[str] = set()
+    for dt in sorted(times):
+        slot = needed_slot(dt, filled)
+        if slot:
+            filled.add(slot)
+    return filled
+
+
+def fetch_recent_posts(limit: int = 25) -> list[dict]:
+    access_token = os.environ.get("THREADS_ACCESS_TOKEN")
+    user_id = os.environ.get("THREADS_USER_ID")
+    if not access_token or not user_id:
+        raise RuntimeError("THREADS_ACCESS_TOKEN / THREADS_USER_ID 가 없습니다.")
+    resp = requests.get(
+        f"{THREADS_API_BASE}/{user_id}/threads",
+        params={"fields": "id,timestamp,permalink", "limit": limit, "access_token": access_token},
+        timeout=30,
+    )
+    data = resp.json() if resp.content else {}
+    if resp.status_code != 200:
+        raise RuntimeError(f"최근 글 조회 실패: {data}")
+    return data.get("data") or []
+
 
 
 def load_sheet() -> gspread.Worksheet:
@@ -191,6 +270,22 @@ def notify_failure(error: Exception) -> None:
 
 
 def run(dry_run: bool = False) -> int:
+    now = datetime.now(KST)
+    force = _force_post()
+    slot = None
+    if not force:
+        try:
+            filled = recent_post_slots(fetch_recent_posts())
+        except Exception as exc:
+            print(f"::error::최근 글 조회에 실패해 중복 발행을 막기 위해 이번 회차를 건너뜁니다: {exc}")
+            return 0
+        print(f"[슬롯] 이미 채워진 슬롯: {', '.join(sorted(filled)) or '(없음)'}")
+        slot = needed_slot(now, filled)
+        if slot is None:
+            print(f"[건너뜀] {now:%Y-%m-%d %H:%M} KST 기준으로 채울 슬롯이 없습니다. 하루 3회(morning/mid/late)를 이미 채웠거나 아직 오전 창이 아닙니다.")
+            return 0
+        print(f"[슬롯] 이번 회차 대상: {slot}")
+
     ws = load_sheet()
     row_index, row = find_pending_row(ws)
     if row is None:

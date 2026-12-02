@@ -64,7 +64,7 @@ GitHub Actions `daily-shorts-pipeline` (`.github/workflows/daily_shorts.yml`):
 | 오후 6시 30분 | 09:30 |
 | 오후 9시 30분 | 12:30 |
 
-cron: `30 0,9,12 * * *`. 같은 그룹의 실행이 겹치면 `threads-publish`에서 기다립니다 (`cancel-in-progress: false`). 수동 실행: Actions → **daily-threads-pipeline** → Run workflow. 실패 Slack 문구는 스케줄 실행이면 `자동`, `workflow_dispatch`이면 `수동`입니다.
+cron: 목표 시각은 `30 0,9,12 * * *`이고, 크론 지연·드롭을 대비한 보정 시각이 추가되어 있습니다. 스크립트가 최근 글 시각으로 morning/mid/late 슬롯을 확인해 하루 최대 3회만 올립니다. 00:00–08:59 KST 실행은 전날 mid → late 순으로 보정합니다. 같은 그룹의 실행이 겹치면 `threads-publish`에서 기다립니다 (`cancel-in-progress: false`). 수동 실행(Actions → **daily-threads-pipeline** → Run workflow)은 슬롯 제한 없이 1개를 올립니다. 실패 Slack 문구는 스케줄 실행이면 `자동`, `workflow_dispatch`이면 `수동`입니다.
 
 장기 액세스 토큰은 약 60일입니다. `refresh-threads-token` (`.github/workflows/refresh_threads_token.yml`)이 매주 월요일 03:17 UTC (`17 3 * * 1`, 한국시간 12:17)에 갱신합니다. 수동 실행도 됩니다.
 
@@ -72,7 +72,7 @@ cron: `30 0,9,12 * * *`. 같은 그룹의 실행이 겹치면 `threads-publish`�
 GET https://graph.threads.net/refresh_access_token?grant_type=th_refresh_token&access_token=...
 ```
 
-새 토큰은 로그에 남기지 않고 `THREADS_ACCESS_TOKEN` 시크릿에 다시 씁니다. 이 저장에는 **이 저장소의 Secrets 읽기/쓰기 권한이 있는 fine-grained PAT**가 필요하며, 그 PAT를 Actions 시크릿 `SECRETS_WRITE_TOKEN`으로 넣어야 합니다. 시크릿이 없으면 워크플로는 갱신 API 결과를 확인한 뒤 경고만 출력하고 토큰은 저장하지 않습니다. 작업이 실패로 끝나는 것은 갱신 API 호출 자체가 실패할 때뿐입니다.
+새 토큰은 로그에 남기지 않고 `THREADS_ACCESS_TOKEN` 시크릿에 다시 씁니다. 이 저장에는 **이 저장소의 Secrets 읽기/쓰기 권한이 있는 fine-grained PAT**가 필요하며, 그 PAT를 Actions 시크릿 `GH_PAT`으로 넣어야 합니다(`A-CoupleScorePipeline`과 같은 이름). `GH_PAT`가 없으면 갱신 API가 성공해도 워크플로는 실패(빨간 실행)로 끝납니다. 토큰을 조용히 버리지 않습니다.
 
 ## 필요한 GitHub Actions 시크릿
 
@@ -87,7 +87,7 @@ GET https://graph.threads.net/refresh_access_token?grant_type=th_refresh_token&a
 | `SLACK_WEBHOOK_URL` | 선택 | 실패 알림 |
 | `THREADS_ACCESS_TOKEN` | Threads 필수 | long-lived 토큰. 주간 갱신 워크플로가 교체 |
 | `THREADS_USER_ID` | Threads 필수 | Threads 사용자 ID |
-| `SECRETS_WRITE_TOKEN` | 토큰 갱신에 필요 | 이 저장소 Secrets 읽기/쓰기 권한이 있는 fine-grained PAT |
+| `GH_PAT` | 토큰 자동 연장에 필수 | 이 저장소 Secrets 읽기/쓰기 권한이 있는 fine-grained PAT. 없으면 주간 연장 워크플로가 실패 |
 
 과거 다른 브랜드 계정(그날의남녀, Feedscanai)에 올라간 사고가 있어 채널 ID 검증을 켭니다.
 
