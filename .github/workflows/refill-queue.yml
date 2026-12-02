@@ -1,0 +1,40 @@
+name: refill-queue
+on:
+  schedule:
+    - cron: "45 4 * * 1"   # 13:45 KST Monday
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Generate even if more than 3 weeks remain"
+        type: boolean
+        default: false
+      count:
+        description: "How many stories to add (0 = one week)"
+        type: string
+        default: "3"
+permissions:
+  contents: write
+jobs:
+  refill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Generate stories if the queue is low
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && 'true' || 'false' }}
+          COUNT: ${{ github.event.inputs.count || '0' }}
+        run: python3 generate_content_queue.py
+      - name: Commit queue
+        run: |
+          git add content_queue/queue.json sayeon_specs
+          if git diff --cached --quiet; then echo "no queue changes"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: refill content queue [skip ci]"
+          for i in 1 2 3; do git pull --rebase -q && git push && exit 0; sleep 5; done
+          echo "::error::queue push failed"; exit 1
