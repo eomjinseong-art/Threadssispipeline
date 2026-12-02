@@ -11,7 +11,7 @@ SPECS = ROOT / "sayeon_specs"
 POSTS_PER_DAY = 3  # Threads binding rate; shorts share the same stories
 THRESHOLD = POSTS_PER_DAY * 7 * 3  # 63
 BANNED = ("진성", "로빈", "엄진성", "엄소연")
-MODEL = os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash"
+MODEL = os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 sys.path.insert(0, str(ROOT))
@@ -47,12 +47,18 @@ def gemini_json(prompt: str, key: str):
     _mask(key)
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.95, "responseMimeType": "application/json"},
+        "generationConfig": {"temperature": 0.9, "responseMimeType": "application/json"},
     }).encode()
+    url = API.format(model=MODEL)
     req = urllib.request.Request(
-        API.format(model=MODEL) + "?key=" + urllib.parse.quote(key),
-        data=body, method="POST",
-        headers={"Content-Type": "application/json", "User-Agent": "sis-queue-refill"},
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": key,
+            "User-Agent": "nadoo-queue-refill",
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=90) as resp:
@@ -61,7 +67,10 @@ def gemini_json(prompt: str, key: str):
         raise RuntimeError(f"Gemini HTTP {e.code}") from None
     parts = (((payload or {}).get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
     text = "".join(p.get("text") or "" for p in parts if isinstance(p, dict))
+    if not text.strip():
+        raise RuntimeError("Gemini returned empty text")
     return json.loads(text)
+
 
 
 def build_prompt(n: int, existing: list) -> str:
@@ -195,7 +204,7 @@ def main() -> int:
         try:
             data = gemini_json(build_prompt(n, q["items"] + added), key)
         except Exception as e:
-            print(f"::error::Gemini failed: {type(e).__name__}")
+            print(f"::error::Gemini failed: {e}")
             break
         items = data.get("items") if isinstance(data, dict) else data
         if not isinstance(items, list):
