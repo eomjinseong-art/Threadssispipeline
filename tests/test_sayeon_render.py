@@ -74,8 +74,12 @@ class SayeonSpecTests(unittest.TestCase):
         pending = [spec for _path, spec in load_specs() if spec["episode"] >= 79]
         episodes = sorted(spec["episode"] for spec in pending)
         self.assertEqual(episodes[:3], [79, 80, 81])
-        self.assertEqual(episodes[-1], 176)
-        self.assertEqual(len(episodes), 98)
+        self.assertEqual(episodes, list(range(episodes[0], episodes[-1] + 1)))
+        from content_queue import load_queue
+
+        queued = [int(item["id"][2:]) for item in load_queue() if str(item.get("id", "")).startswith("ep")]
+        self.assertEqual(episodes[-1], max(queued))
+        self.assertEqual(len(episodes), episodes[-1] - 79 + 1)
         for spec in pending:
             est = estimate_duration(spec)
             self.assertGreaterEqual(est, lo, spec["episode"])
